@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera GPIO</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #fff; --fg: #1d2330; --muted: #6b7280; --line: #e3e6eb;
+    --accent: #1565c0; --ok: #2e7d32; --warn: #b26a00; --err: #c62828; --rec: #d32f2f;
+    --chip: #eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15181e; --card: #1f232b; --fg: #e6e8ec; --muted: #9aa3b2; --line: #2e333d;
+            --accent: #64a8ff; --ok: #66bb6a; --warn: #ffb74d; --err: #ef5350; --rec: #ff5252;
+            --chip: #2a2f39; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.45 Roboto, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { font-size: 20px; font-weight: 500; margin: 0; flex: 1; }
+  h2 { font-size: 15px; font-weight: 500; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .chip { background: var(--chip); border-radius: 12px; padding: 3px 10px; font-size: 12px;
+          display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .ok .dot, .dot.ok { background: var(--ok); } .err .dot, .dot.err { background: var(--err); }
+  .warn .dot, .dot.warn { background: var(--warn); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .grid .card { margin-bottom: 0; }
+  .state { font-size: 26px; font-weight: 500; margin: 4px 0 2px; text-transform: capitalize; }
+  .sub { color: var(--muted); font-size: 12px; min-height: 18px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  button { font: inherit; font-weight: 500; border-radius: 6px; border: 1px solid var(--line);
+           background: var(--card); color: var(--fg); padding: 8px 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--err); }
+  button.rec { background: var(--rec); border-color: var(--rec); color: #fff; }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  button:disabled { opacity: .45; cursor: default; }
+  .pin { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+         display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+  .pin b { color: var(--fg); font-weight: 500; }
+  .recdot { width: 12px; height: 12px; border-radius: 50%; background: var(--rec); animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
+  td.r { text-align: right; color: var(--muted); white-space: nowrap; }
+  .log { max-height: 240px; overflow-y: auto; font: 12px/1.6 Consolas, Monaco, monospace; }
+  .log div { white-space: pre-wrap; } .log .t { color: var(--muted); }
+  .log .warn { color: var(--warn); } .log .error { color: var(--err); }
+  details summary { cursor: pointer; font-weight: 500; font-size: 15px; }
+  fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 12px 0 0; padding: 10px 12px; }
+  legend { padding: 0 4px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  label.cb { flex-direction: row; align-items: center; gap: 6px; color: var(--fg); font-size: 13px; }
+  input, select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+                  border-radius: 4px; padding: 5px 6px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  .banner { border-radius: 6px; padding: 8px 12px; margin-bottom: 16px; font-size: 13px;
+            background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); display: none; }
+  .empty { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Camera GPIO control</h1>
+    <span class="chip" id="chipRedis"><span class="dot"></span><span>Redis</span></span>
+    <span class="chip" id="chipGpio"><span class="dot"></span><span>GPIO</span></span>
+  </header>
+  <div class="banner" id="banner"></div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Camera</h2>
+      <div class="state" id="camState">–</div>
+      <div class="sub" id="camSince"></div>
+      <div class="row">
+        <button class="primary" id="camStart">Start</button>
+        <button class="danger" id="camStop">Stop</button>
+      </div>
+      <div class="pin" id="camPin"></div>
+    </section>
+
+    <section class="card">
+      <h2><span class="recdot" id="recDot" hidden></span>Recording</h2>
+      <div class="state" id="recState">–</div>
+      <div class="sub" id="recSince"></div>
+      <div class="row">
+        <button class="rec" id="recStart">Start recording</button>
+        <button class="danger" id="recStop">Stop</button>
+        <button id="snap">Snapshot</button>
+      </div>
+      <div class="pin" id="recPin"></div>
+    </section>
+  </div>
+
+  <div class="grid" style="margin-top:16px">
+    <section class="card">
+      <h2>Latest recordings</h2>
+      <div id="files"></div>
+    </section>
+    <section class="card">
+      <h2>Events</h2>
+      <div class="log" id="log"></div>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top:16px">
+    <details id="settingsBox">
+      <summary>Settings</summary>
+      <form id="settings">
+        <fieldset data-input="camera">
+          <legend>Camera start/stop input</legend>
+          <div class="form"></div>
+        </fieldset>
+        <fieldset data-input="recording">
+          <legend>Recording start/stop input</legend>
+          <div class="form"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Behaviour</legend>
+          <div class="form">
+            <label>Camera Redis channel (CAMERA_NAME)<input name="camera_name" required></label>
+            <label>Camera id<input name="camera_id" type="number" min="0" max="3"></label>
+          </div>
+          <div class="form" style="margin-top:10px">
+            <label class="cb"><input type="checkbox" name="auto_start_camera">Start camera when recording starts</label>
+            <label class="cb"><input type="checkbox" name="stop_recording_with_camera">Stop recording when camera stops</label>
+            <label class="cb"><input type="checkbox" name="apply_level_on_startup">Apply active switch levels at service start</label>
+          </div>
+        </fieldset>
+        <p class="hint">Pins are BCM GPIO numbers on the 40-pin header. Avoid GPIO 18 (used by the trigger
+          service) and pins 2/3 (I²C). <b>Switch</b>: active = on, inactive = off. <b>Button</b>: every press toggles.
+          Active low + pull-up = wire the contact between the pin and GND.</p>
+        <div class="row"><button class="primary" type="submit">Save settings</button>
+          <span class="sub" id="saveMsg" style="align-self:center"></span></div>
+      </form>
+    </details>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let mock = false, settingsLoaded = false, lastState = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch("api/" + path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+const post = p => api(p, { method: "POST" }).then(refresh).catch(e => alert(e.message));
+
+function ago(t) {
+  if (!t) return "";
+  let s = Math.max(0, Math.round(Date.now() / 1000 - t));
+  if (s < 60) return s + " s";
+  const m = Math.floor(s / 60); s %= 60;
+  if (m < 60) return `${m} min ${String(s).padStart(2, "0")} s`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+const fmtTime = t => new Date(t * 1000).toLocaleTimeString();
+const fmtSize = b => b > 1e9 ? (b / 1e9).toFixed(2) + " GB" : b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : (b / 1e3).toFixed(0) + " kB";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function chip(el, cls, text) { el.className = "chip " + cls; el.lastElementChild.textContent = text; }
+
+function pinInfo(name, s) {
+  const c = s.settings[name];
+  if (!c.enabled) return `<span>GPIO input disabled</span>`;
+  const lvl = s.gpio.levels[name];
+  const mode = c.mode === "level" ? "switch" : "button";
+  let html = `<span class="dot ${lvl ? "ok" : ""}"></span><span>GPIO <b>${c.pin}</b> · ${mode} · <b>${lvl ? "active" : "inactive"}</b></span>`;
+  if (mock) html += ` <button class="small" data-sim="${name}" data-lvl="${lvl ? "inactive" : "active"}">simulate ${lvl ? "release" : "press"}</button>`;
+  return html;
+}
+
+function render(s) {
+  lastState = s;
+  mock = s.gpio.mode === "mock";
+  chip($("chipRedis"), s.redis.connected ? "ok" : "err", s.redis.connected ? "Redis connected" : "Redis offline");
+  chip($("chipGpio"), { hardware: "ok", mock: "warn", error: "err" }[s.gpio.mode],
+       { hardware: "GPIO active", mock: "GPIO mock", error: "GPIO error" }[s.gpio.mode]);
+  $("banner").style.display = s.gpio.error ? "block" : "none";
+  $("banner").textContent = s.gpio.error ? "GPIO: " + s.gpio.error : "";
+
+  const cam = s.camera.state;
+  $("camState").textContent = cam;
+  $("camState").style.color = cam === "started" ? "var(--ok)" : cam === "unknown" ? "var(--muted)" : "";
+  $("camSince").textContent = cam === "unknown" ? "waiting for status from backend" : "for " + ago(s.camera.since);
+  $("camStart").disabled = cam === "started" || cam === "starting";
+  $("camStop").disabled = cam === "stopped" || cam === "stopping";
+  $("camPin").innerHTML = pinInfo("camera", s);
+
+  const rec = s.recording.active;
+  $("recState").textContent = rec ? "Recording" : "Idle";
+  $("recState").style.color = rec ? "var(--rec)" : "";
+  $("recDot").hidden = !rec;
+  $("recSince").textContent = rec ? "for " + ago(s.recording.since) : "";
+  $("recStart").disabled = rec;
+  $("recStop").disabled = !rec;
+  $("recPin").innerHTML = pinInfo("recording", s);
+
+  $("files").innerHTML = s.files.length
+    ? "<table>" + s.files.map(f => `<tr><td>${esc(f.name)}</td><td class="r">${fmtSize(f.size)}</td><td class="r">${new Date(f.mtime * 1000).toLocaleString()}</td></tr>`).join("") + "</table>"
+    : `<div class="empty">No recordings found.</div>`;
+
+  $("log").innerHTML = s.events.map(e => `<div class="${e.level}"><span class="t">${fmtTime(e.t)}</span> ${esc(e.msg)}</div>`).join("");
+
+  if (!settingsLoaded) { fillSettings(s.settings); settingsLoaded = true; }
+}
+
+async function refresh() {
+  try { render(await api("state")); }
+  catch (e) { chip($("chipRedis"), "err", "service unreachable"); }
+}
+
+// ------------------------------------------------------------- settings
+const inputFields = name => `
+  <label class="cb"><input type="checkbox" name="${name}.enabled">Enabled</label>
+  <label>GPIO (BCM)<input type="number" name="${name}.pin" min="0" max="27" required></label>
+  <label>Mode<select name="${name}.mode"><option value="level">Switch (level)</option><option value="toggle">Button (toggle)</option></select></label>
+  <label>Bias<select name="${name}.bias"><option value="pull_up">Pull-up</option><option value="pull_down">Pull-down</option><option value="disabled">None</option></select></label>
+  <label>Debounce (ms)<input type="number" name="${name}.debounce_ms" min="0" max="1000"></label>
+  <label class="cb"><input type="checkbox" name="${name}.active_low">Active low</label>`;
+document.querySelectorAll("fieldset[data-input]").forEach(f => f.querySelector(".form").innerHTML = inputFields(f.dataset.input));
+
+function fillSettings(st) {
+  for (const el of $("settings").elements) {
+    if (!el.name) continue;
+    const v = el.name.split(".").reduce((o, k) => o?.[k], st);
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? "";
+  }
+}
+$("settings").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const st = structuredClone(lastState.settings);
+  for (const el of $("settings").elements) {
+    if (!el.name) continue;
+    const path = el.name.split("."), key = path.pop();
+    const obj = path.reduce((o, k) => o[k], st);
+    obj[key] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+  }
+  try {
+    fillSettings(await api("settings", { method: "PUT", body: JSON.stringify(st) }));
+    $("saveMsg").textContent = "Saved."; setTimeout(() => $("saveMsg").textContent = "", 3000);
+    refresh();
+  } catch (e) { $("saveMsg").textContent = "Error: " + e.message; }
+});
+
+// --------------------------------------------------------------- actions
+$("camStart").onclick = () => post("camera/start");
+$("camStop").onclick = () => post("camera/stop");
+$("recStart").onclick = () => post("recording/start");
+$("recStop").onclick = () => post("recording/stop");
+$("snap").onclick = () => post("snapshot");
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-sim]");
+  if (b) post(`simulate/${b.dataset.sim}/${b.dataset.lvl}`);
+});
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
