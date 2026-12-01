@@ -6,9 +6,14 @@ services:
       - "6379:6379"
     networks:
       - ftdi-network
-  
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
   camera:
-    image: reg.fls-engineering.de/library/cam_v4l2:3.0.0
+    image: reg.fls-engineering.de/library/cam_v4l2:4.0.3
     working_dir: /test
     volumes:
       - signals:/signals
@@ -19,7 +24,7 @@ services:
     environment:
       - CAMERA_IPCPORT=ipc:///signals/cam.out.0
       - CAMERA_IPCPORTCONTROL=ipc:///signals/cam.control.0
-      - CAMERA_DEVICE=/dev/video0
+      - CAMERA_DEVICE=0  # v4: index only, the app prefixes /dev/video
       - CAMERA_SENDJPG=ON
       - CAMERA_PERFORMANCE_TESTING=OFF
       - CAMERA_FORCE_ROI=OFF
@@ -39,12 +44,21 @@ services:
       - CAMERA_SAVE_FOLDER=/history_images
       - CAMERA_SAVE_RAW=ON
       - CAMERA_SAVE_QUEUE_MAX_ENTRIES=20
+      # v4: Redis storage commands (STORE_VIDEO_START / STORE_VIDEO_STOP / STORE_IMAGE)
+      - CAMERA_REDIS=redis://127.0.0.1:6379
+      - CAMERA_NAME=cam1
+      - CAMERA_VIDEO_OUTPUTDIR=/history_images/recordings
+      - CAMERA_IMAGE_OUTPUTDIR=/history_images/images
+      - CAMERA_VIDEO_FPS=30
+      - CAMERA_PERFORMANCE_MINUS=ON
     network_mode: host
     privileged: true
     restart: unless-stopped
     cpuset: "2,3"
     cpu_shares: 2048
     depends_on:
+      redis:
+        condition: service_healthy
       backend:
         condition: service_healthy
         restart: true
@@ -166,6 +180,32 @@ services:
       start_period: 15s
       retries: 3
 
+  # Start/stop camera + video recording via GPIO inputs (Raspberry Pi 5,
+  # gpiochip0 = 40-pin header). Talks to the backend on Redis "camera_control"
+  # (start/stop) and to the camera on Redis "<CAMERA_NAME>" (STORE_VIDEO_*).
+  # Web UI on :8502, embedded via nginx at /camgpio/. Pins/modes are edited in
+  # the UI and stored in ./settings/cam-gpio/camGpioSettings.json.
+  cam-gpio:
+    build: ./cam-gpio
+    image: cam-gpio:local
+    network_mode: host   # same Redis address (127.0.0.1:6379) as camera/backend
+    devices:
+      - /dev/gpiochip0:/dev/gpiochip0
+    volumes:
+      - ./settings/cam-gpio:/config
+      - /mnt/data/recordings:/recordings:ro   # = camera's CAMERA_VIDEO_OUTPUTDIR
+    environment:
+      - REDIS_URL=redis://127.0.0.1:6379
+      - CAMERA_NAME=cam1          # must match the camera's CAMERA_NAME (default for the UI setting)
+      - CONTROL_CHANNEL=camera_control
+      - STATUS_CHANNEL=camera_status
+      - CAM_GPIO_MOCK=0           # "1" = no GPIO access, inputs simulated from the UI
+      - CAM_GPIO_LOG_LEVEL=INFO
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+
   nginx:
     image: nginx:alpine
     network_mode: host
@@ -180,14 +220,16 @@ services:
         condition: service_started
       vc-trigger:
         condition: service_healthy
-  # frpc:
-  #   image: ghcr.io/fatedier/frpc:v0.71.0
-  #   container_name: frpc
-  #   restart: unless-stopped
-  #   command: ["-c", "/etc/frp/frpc.toml"]
-  #   network_mode: host   # simplest way to reach localhost:22 on the client
-  #   volumes:
-  #     - ./frpc/frpc.toml:/etc/frp/frpc.toml:ro
+      cam-gpio:
+        condition: service_started
+  frpc:
+    image: ghcr.io/fatedier/frpc:v0.71.0
+    container_name: frpc
+    restart: unless-stopped
+    command: ["-c", "/etc/frp/frpc.toml"]
+    network_mode: host   # simplest way to reach localhost:22 on the client
+    volumes:
+      - ./frpc/frpc.toml:/etc/frp/frpc.toml:ro
 
 
 volumes:

@@ -10,5 +10,11 @@
         "label": "Trigger",
         "url": "/trigger/",
         "icon": "output"
+    },
+    {
+        "id": "camgpio",
+        "label": "GPIO Control",
+        "url": "/camgpio/",
+        "icon": "settings_input_component"
     }
 ]

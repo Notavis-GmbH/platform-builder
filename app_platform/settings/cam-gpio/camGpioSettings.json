@@ -1,0 +1,23 @@
+{
+  "camera_id": 0,
+  "camera_name": "cam1",
+  "camera": {
+    "enabled": true,
+    "pin": 23,
+    "mode": "level",
+    "active_low": true,
+    "bias": "pull_up",
+    "debounce_ms": 50
+  },
+  "recording": {
+    "enabled": true,
+    "pin": 24,
+    "mode": "level",
+    "active_low": true,
+    "bias": "pull_up",
+    "debounce_ms": 50
+  },
+  "auto_start_camera": true,
+  "stop_recording_with_camera": true,
+  "apply_level_on_startup": true
+}
